@@ -1,7 +1,9 @@
+from dataclasses import dataclass
 from pathlib import Path
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from jobagent.models.job import Job
 from jobagent.core.config_loader import (
     load_profile,
     load_scoring,
@@ -140,6 +142,90 @@ def _deduplicate_jobs(jobs):
         unique_jobs.append(job)
 
     return unique_jobs
+
+
+@dataclass(frozen=True)
+class SearchSourceReport:
+    name: str
+    method: str
+    matched: int = 0
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class JobSearchResult:
+    jobs: list[Job]
+    sources: list[SearchSourceReport]
+
+
+def search_jobs(query: str, *, sources_path: Path | None = None) -> JobSearchResult:
+    """Search the configured sources without a profile, score or sample query."""
+    query = " ".join(query.split())
+    if not query:
+        raise ValueError("Ein Suchbegriff ist erforderlich.")
+
+    terms = query.casefold().split()
+    jobs = []
+    reports = []
+    for config in load_sources(sources_path or _sources_config_path()).sources:
+        if not config.enabled:
+            continue
+
+        resolved = _resolve_source_paths(config)
+        label = resolved.default_company or {
+            "bundesagentur": "Bundesagentur",
+            "remotive": "Remotive",
+            "rss": "RSS",
+            "json": "JSON",
+        }.get(resolved.type, resolved.type)
+
+        provider_search = _source_supports_profile_queries(resolved)
+        method = "Anbietersuche" if provider_search else "Lokaler Textfilter"
+        if resolved.type == "bundesagentur":
+            method += " (erste Seite, Stellenangebote)"
+            if resolved.exclude_temporary_work:
+                method += ", ohne Zeitarbeit"
+        elif resolved.type == "remotive":
+            method += " (Remote, mit Wortfilter)"
+            if resolved.category:
+                method += f", Kategorie: {resolved.category}"
+
+        updates = {"query": query}
+        if resolved.type == "bundesagentur" and resolved.exclude_temporary_work is None:
+            updates["exclude_temporary_work"] = False
+        resolved = resolved.model_copy(update=updates)
+
+        try:
+            candidates = SourceFactory.create(resolved).load()
+        except (OSError, ValueError, RuntimeError) as exc:
+            # Do not expose paths, credentials or provider response URLs in the UI.
+            error = (
+                "BUNDESAGENTUR_API_KEY fehlt."
+                if resolved.type == "bundesagentur"
+                and isinstance(exc, RuntimeError)
+                and str(exc).startswith("BUNDESAGENTUR_API_KEY")
+                else "Quelle konnte nicht geladen werden."
+            )
+            reports.append(SearchSourceReport(label, method, error=error))
+            continue
+
+        hits = []
+        for candidate in candidates:
+            if not provider_search:
+                haystack = " ".join(
+                    (candidate.title, candidate.description, candidate.company or "")
+                ).casefold()
+                if not all(term in haystack for term in terms):
+                    continue
+            hits.append(candidate.model_copy(update={
+                "query_source": query,
+                "source_type": candidate.source_type or resolved.type,
+                "source_name": candidate.source_name or label,
+            }))
+        jobs.extend(hits)
+        reports.append(SearchSourceReport(label, method, len(hits)))
+
+    return JobSearchResult(_deduplicate_jobs(jobs), reports)
 
 
 def _source_supports_profile_queries(source_config) -> bool:

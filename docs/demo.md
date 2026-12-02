@@ -32,6 +32,19 @@ Status: **Implemented**
 
 Message to communicate: Matching is not only keyword search; it combines profile, preferences, skills and explainability.
 
+### Free job search without a profile
+
+In the Jobs tab, choose **Freie Jobsuche**, enter a search term and click
+**Suchen**. This mode does not apply the profile score or profile tag filters.
+Each enabled source reports its result count or loading error. Sources can
+differ in coverage: RSS and JSON use a local text filter; the BackInJob example
+feed covers IT and telecommunications only. Bundesagentur and Remotive use
+provider searches and retain their provider limits. Remotive covers remote
+jobs; Bundesagentur fetches the first page of job offers. The optional
+`exclude_temporary_work: true` setting under a Bundesagentur source activates
+the temporary-work exclusion in free search. If unset, free search does not
+send that filter, while profile matching retains its previous default.
+
 ## Demo 3: Application Package
 
 Status: **Partially implemented**

@@ -21,11 +21,13 @@ class BundesagenturSource:
         location: str = "Deutschland",
         max_results: int = 50,
         published_since_days: int = 90,
+        exclude_temporary_work: bool = True,
     ):
         self.keyword = keyword
         self.location = location
         self.max_results = max_results
         self.published_since_days = published_since_days
+        self.exclude_temporary_work = exclude_temporary_work
 
     def load(self) -> list[Job]:
         api_key = os.getenv("BUNDESAGENTUR_API_KEY")
@@ -50,8 +52,9 @@ class BundesagenturSource:
                 100,
             ),
             "angebotsart": 1,
-            "zeitarbeit": "false",
         }
+        if self.exclude_temporary_work:
+            params["zeitarbeit"] = "false"
 
         response = requests.get(
             self.BASE_URL,

@@ -31,6 +31,7 @@ class SourceFactory:
                 location=config.location or "Deutschland",
                 max_results=config.max_results or 50,
                 published_since_days=config.published_since_days or 90,
+                exclude_temporary_work=config.exclude_temporary_work is not False,
             )
 
         if config.type == "remotive":

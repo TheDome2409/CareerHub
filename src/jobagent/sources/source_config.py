@@ -15,6 +15,7 @@ class SourceConfig(BaseModel):
 
     max_results: int | None = None
     published_since_days: int | None = None
+    exclude_temporary_work: bool | None = None  # Bundesagentur
 
     default_company: str | None = None
     default_work_model: str | None = None
