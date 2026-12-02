@@ -1,4 +1,5 @@
 import feedparser
+import requests
 
 from jobagent.models.job import Job
 from jobagent.services.keyword_detector import detect_tags
@@ -20,7 +21,19 @@ class RssSource:
         self.default_work_model = default_work_model
 
     def load(self) -> list[Job]:
-        feed = feedparser.parse(self.url)
+        if self.url.startswith(("https://", "http://")):
+            response = requests.get(self.url, timeout=15)
+            response.raise_for_status()
+            feed = feedparser.parse(
+                response.content,
+                response_headers={
+                    "content-location": getattr(response, "url", None) or self.url,
+                },
+            )
+        else:
+            feed = feedparser.parse(self.url)
+        if feed.bozo and not feed.entries:
+            raise ValueError("RSS feed could not be read")
 
         jobs = []
 
