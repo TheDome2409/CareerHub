@@ -36,6 +36,8 @@ decisions, LLM-generated text and application documents.
 - Profile CSV import/export for skills and GUI-maintained preferences.
 - Salary, work-model and hard-exclusion preferences.
 - Job loading from configured JSON, RSS, Bundesagentur and Remotive sources.
+- Free job search without a candidate profile, with result counts or errors
+  for each source. See [the demo](docs/demo.md#free-job-search-without-a-profile).
 - Profile-aware job queries for supported sources.
 - Explainable job scoring with role, work model, salary, career, employer,
   skill, competency and role-mismatch components.
