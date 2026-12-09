@@ -8,6 +8,7 @@ from jobagent.models.tag_labels import label_tag
 from jobagent.services.job_service import (
     build_runtime_search_queries,
     load_and_rank_jobs,
+    search_jobs,
 )
 from jobagent.services.job_unknown_skill_service import (
     detect_job_unknown_skills,
@@ -623,6 +624,44 @@ def _load_cached_results(min_score: int, profile_tags, profile_preferences):
     return results
 
 
+def _render_neutral_search(max_results: int) -> None:
+    st.caption("Suche ohne Profil, Mindestscore oder Profil-Tagfilter.")
+    with st.form("neutral_job_search"):
+        query = st.text_input("Suchbegriff")
+        submitted = st.form_submit_button("Suchen")
+    if submitted:
+        st.session_state.pop("neutral_job_search_result", None)
+        try:
+            result = search_jobs(query)
+        except (OSError, ValueError):
+            if not query.strip():
+                st.warning("Bitte einen Suchbegriff eingeben.")
+            else:
+                st.error("Die Jobquellen-Konfiguration konnte nicht geladen werden.")
+            return
+        st.session_state["neutral_job_search_result"] = (query.strip(), result)
+
+    saved = st.session_state.get("neutral_job_search_result")
+    if saved is None:
+        return
+    searched_query, result = saved
+    shown_count = min(max_results, len(result.jobs))
+    st.write(f"„{searched_query}“: {shown_count} von {len(result.jobs)} eindeutigen Treffern.")
+    if not result.sources:
+        st.info("Keine Jobquellen aktiviert.")
+    for report in result.sources:
+        label = f"{report.name} · {report.method}"
+        if report.error:
+            st.warning(f"{label}: {report.error}")
+        else:
+            st.caption(f"{label}: {report.matched} Treffer vor Dublettenabgleich")
+    for job in result.jobs[:max_results]:
+        st.write(job.title)
+        st.caption(" · ".join(filter(None, (job.company, job.location, job.source_name))))
+        if job.url and job.url.startswith(("https://", "http://")):
+            st.link_button("Stellenanzeige öffnen", job.url)
+
+
 def render_jobs_tab(
     mode: str,
     min_score: int,
@@ -630,6 +669,14 @@ def render_jobs_tab(
     selected_tags: list[str],
 ):
     st.subheader("Jobs")
+    search_mode = st.radio(
+        "Suchmodus",
+        ["Profil-Matching", "Freie Jobsuche"],
+        horizontal=True,
+    )
+    if search_mode == "Freie Jobsuche":
+        _render_neutral_search(max_results)
+        return
 
     profile_tags = st.session_state.get(
         "profile_tags",

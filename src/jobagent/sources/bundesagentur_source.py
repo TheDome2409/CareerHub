@@ -1,6 +1,8 @@
 import os
+from urllib.parse import quote
 
 import requests
+from pydantic import BaseModel
 
 from jobagent.models.job import Job
 from jobagent.services.keyword_detector import detect_tags
@@ -9,11 +11,30 @@ from jobagent.services.keyword_detector import detect_tags
 DEBUG = False
 
 
+class _WorkLocation(BaseModel):
+    ort: str | None = None
+
+
+class _BundesagenturJob(BaseModel):
+    titel: str | None = None
+    beruf: str | None = None
+    arbeitgeber: str | None = None
+    arbeitsort: _WorkLocation | None = None
+    aktuelleVeroeffentlichungsdatum: str | None = None
+    externeUrl: str | None = None
+    refnr: str | None = None
+
+
+class _BundesagenturResponse(BaseModel):
+    stellenangebote: list[_BundesagenturJob]
+
+
 class BundesagenturSource:
     BASE_URL = (
         "https://rest.arbeitsagentur.de/"
         "jobboerse/jobsuche-service/pc/v4/jobs"
     )
+    DETAIL_URL = "https://www.arbeitsagentur.de/jobsuche/jobdetail/"
 
     def __init__(
         self,
@@ -21,11 +42,13 @@ class BundesagenturSource:
         location: str = "Deutschland",
         max_results: int = 50,
         published_since_days: int = 90,
+        exclude_temporary_work: bool = True,
     ):
         self.keyword = keyword
         self.location = location
         self.max_results = max_results
         self.published_since_days = published_since_days
+        self.exclude_temporary_work = exclude_temporary_work
 
     def load(self) -> list[Job]:
         api_key = os.getenv("BUNDESAGENTUR_API_KEY")
@@ -50,8 +73,9 @@ class BundesagenturSource:
                 100,
             ),
             "angebotsart": 1,
-            "zeitarbeit": "false",
         }
+        if self.exclude_temporary_work:
+            params["zeitarbeit"] = "false"
 
         response = requests.get(
             self.BASE_URL,
@@ -62,39 +86,28 @@ class BundesagenturSource:
 
         response.raise_for_status()
 
-        data = response.json()
+        data = _BundesagenturResponse.model_validate(response.json())
 
         jobs = []
 
-        for item in data.get("stellenangebote", []):
-            title = (
-                item.get("titel")
-                or item.get("beruf")
-                or "Ohne Titel"
-            )
+        for item in data.stellenangebote:
+            title = item.titel or item.beruf or "Ohne Titel"
+            profession = item.beruf or ""
+            company = item.arbeitgeber or "Unbekannt"
+            work_location = item.arbeitsort.ort if item.arbeitsort else None
+            published_at = item.aktuelleVeroeffentlichungsdatum or ""
 
-            profession = item.get("beruf") or ""
-            company = item.get("arbeitgeber") or "Unbekannt"
-
-            work_location = (
-                item.get("arbeitsort", {}).get("ort")
-                or ""
-            )
-
-            published_at = (
-                item.get("aktuelleVeroeffentlichungsdatum")
-                or ""
-            )
-
-            url = item.get("externeUrl")
-            refnr = item.get("refnr") or ""
+            url = (item.externeUrl or "").strip()
+            refnr = (item.refnr or "").strip()
+            if not url.startswith(("https://", "http://")):
+                url = self.DETAIL_URL + quote(refnr, safe="") if refnr else None
 
             description = "\n".join(
                 [
                     title,
                     profession,
                     company,
-                    work_location,
+                    work_location or "",
                     f"Veröffentlicht: {published_at}",
                     f"Referenznummer: {refnr}",
                 ]
@@ -105,7 +118,7 @@ class BundesagenturSource:
                     title,
                     profession,
                     company,
-                    work_location,
+                    work_location or "",
                     description,
                 ]
             )
@@ -118,7 +131,7 @@ class BundesagenturSource:
                 Job(
                     title=title,
                     company=company,
-                    work_model=work_location,
+                    location=work_location,
                     description=description,
                     url=url,
                     source_name="Bundesagentur",

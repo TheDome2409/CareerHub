@@ -1,9 +1,24 @@
 import re
 
 import requests
+from pydantic import BaseModel
 
 from jobagent.models.job import Job
 from jobagent.services.keyword_detector import detect_tags
+
+
+class _RemotiveJob(BaseModel):
+    title: str | None = None
+    company_name: str | None = None
+    description: str | None = None
+    candidate_required_location: str | None = None
+    job_type: str | None = None
+    url: str | None = None
+    category: str | None = None
+
+
+class _RemotiveResponse(BaseModel):
+    jobs: list[_RemotiveJob]
 
 
 class RemotiveSource:
@@ -41,16 +56,16 @@ class RemotiveSource:
         )
         response.raise_for_status()
 
-        data = response.json()
+        data = _RemotiveResponse.model_validate(response.json())
         jobs = []
 
-        for item in data.get("jobs", []):
-            title = item.get("title") or "Ohne Titel"
-            company = item.get("company_name")
-            description = item.get("description") or ""
-            location = item.get("candidate_required_location")
-            job_type = item.get("job_type")
-            url = item.get("url")
+        for item in data.jobs:
+            title = item.title or "Ohne Titel"
+            company = item.company_name
+            description = item.description or ""
+            location = item.candidate_required_location
+            job_type = item.job_type
+            url = item.url
 
             clean_description = re.sub(
                 r"<[^>]+>",
@@ -62,7 +77,7 @@ class RemotiveSource:
                     title,
                     company or "",
                     clean_description,
-                    item.get("category") or "",
+                    item.category or "",
                 ]
             )
 
