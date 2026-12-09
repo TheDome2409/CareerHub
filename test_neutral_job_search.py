@@ -2,6 +2,7 @@ import json
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 import yaml
 
 from jobagent.models.job import Job
@@ -98,6 +99,91 @@ def test_invalid_rss_surfaces_as_error(tmp_path):
     invalid.write_text("not xml", encoding="utf-8")
     with pytest.raises(ValueError, match="RSS"):
         RssSource(str(invalid)).load()
+
+
+@pytest.mark.parametrize("failure", ["http", "unreadable"])
+def test_profile_matching_keeps_other_results_after_rss_failure(tmp_path, monkeypatch, caplog, failure):
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps([{"title": "IT Projektleiter"}]), encoding="utf-8")
+    config = tmp_path / "sources.yaml"
+    config.write_text(yaml.safe_dump({"sources": [
+        {"type": "rss", "url": "https://example.test/unavailable"},
+        {"type": "json", "path": str(jobs)},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr(job_service, "_sources_config_path", lambda: config)
+    with patch("jobagent.sources.rss_source.requests.get") as request:
+        if failure == "http":
+            request.return_value.raise_for_status.side_effect = requests.HTTPError("503")
+        else:
+            request.return_value.content = b"not xml"
+            request.return_value.url = "https://example.test/unavailable"
+        result = job_service.load_and_rank_jobs(min_score=0, search_queries=[])
+    assert [entry["job"].title for entry in result] == ["IT Projektleiter"]
+    assert "RSS source could not be loaded" in caplog.text
+
+
+@pytest.mark.parametrize(("provider", "payload"), [
+    ("remotive", {"jobs": None}),
+    ("remotive", {"jobs": [{"description": {"text": "invalid"}}]}),
+    ("bundesagentur", []),
+    ("bundesagentur", {"stellenangebote": [{"arbeitsort": "Hannover"}]}),
+])
+def test_invalid_provider_payload_keeps_other_results(tmp_path, monkeypatch, provider, payload):
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps([{"title": "Pflegefachkraft"}]), encoding="utf-8")
+    config = tmp_path / "sources.yaml"
+    config.write_text(yaml.safe_dump({"sources": [
+        {"type": provider}, {"type": "json", "path": str(jobs)},
+    ]}), encoding="utf-8")
+    monkeypatch.setenv("BUNDESAGENTUR_API_KEY", "fixture")
+    with patch(f"jobagent.sources.{provider}_source.requests.get") as request:
+        request.return_value.json.return_value = payload
+        result = job_service.search_jobs("Pflege", sources_path=config)
+    assert result.sources[0].error == "Quelle konnte nicht geladen werden."
+    assert result.sources[1].matched == 1
+    assert [job.title for job in result.jobs] == ["Pflegefachkraft"]
+
+
+@pytest.mark.parametrize(("external_url", "reference", "location", "expected"), [
+    (None, "10000-1234567890-S", {"ort": "Hannover"},
+     "https://www.arbeitsagentur.de/jobsuche/jobdetail/10000-1234567890-S"),
+    ("https://example.test/stelle", "10000-1234567890-S", {"ort": "Hannover"},
+     "https://example.test/stelle"),
+    (None, None, None, None),
+])
+def test_bundesagentur_maps_location_and_links(monkeypatch, external_url, reference, location, expected):
+    monkeypatch.setenv("BUNDESAGENTUR_API_KEY", "fixture")
+    with patch("jobagent.sources.bundesagentur_source.requests.get") as request:
+        request.return_value.json.return_value = {"stellenangebote": [{
+            "titel": "Pflegefachkraft",
+            "arbeitsort": location,
+            "externeUrl": external_url,
+            "refnr": reference,
+        }]}
+        job = BundesagenturSource("Pflege").load()[0]
+    assert job.location == (location["ort"] if location else None)
+    assert job.work_model is None
+    assert job.url == expected
+
+
+def test_streamlit_neutral_search_reports_invalid_sources_yaml(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    config = tmp_path / "sources.yaml"
+    config.write_text("sources: [", encoding="utf-8")
+    monkeypatch.setattr(job_service, "_sources_config_path", lambda: config)
+    app = AppTest.from_string(
+        "from jobagent.ui.jobs_tab import render_jobs_tab\n"
+        "render_jobs_tab('Mensch', 0, 25, [])",
+        default_timeout=20,
+    ).run()
+    app.radio[0].set_value("Freie Jobsuche").run()
+    app.text_input[0].set_value("Pflegefachkraft")
+    app.button[0].click().run()
+    assert not app.exception
+    assert [error.value for error in app.error] == [
+        "Die Jobquellen-Konfiguration konnte nicht geladen werden.",
+    ]
 
 
 def test_streamlit_neutral_search_does_not_require_profile(local_sources, monkeypatch):

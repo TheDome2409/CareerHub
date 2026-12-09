@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -30,6 +31,7 @@ from jobagent.sources.source_loader import load_sources
 from jobagent.sources.source_factory import SourceFactory
 
 
+logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CONFIG_DIR = PROJECT_ROOT / "config"
 QUERY_SOURCE_TYPES = {
@@ -470,7 +472,13 @@ def load_and_rank_jobs(
                 resolved_source_config
             )
 
-            loaded_jobs = source.load()
+            try:
+                loaded_jobs = source.load()
+            except (OSError, ValueError):
+                if resolved_source_config.type != "rss":
+                    raise
+                logger.warning("RSS source could not be loaded during profile matching.")
+                continue
 
             if loaded_jobs:
                 for job in loaded_jobs:
